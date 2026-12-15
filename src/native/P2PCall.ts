@@ -50,6 +50,8 @@ export interface CallSnapshot {
   iceState: string;
   audioInterrupted: boolean; 
   remoteBackground: boolean;
+  localIps: string[];
+  peerIp: string | null;
 }
 
 export type P2PEvent =
@@ -84,6 +86,8 @@ export const initialSnapshot: CallSnapshot = {
   iceState: "new",
   audioInterrupted: false,
   remoteBackground: false,
+  localIps: [],
+  peerIp: null,
 };
 
 const EVENT_NAME = "P2PCallEvent";
@@ -106,6 +110,7 @@ export const P2PCall = {
   switchCamera: () => NativeP2PCall.switchCamera(),
   toggleMicrophone: () => NativeP2PCall.toggleMicrophone(),
   toggleCamera: () => NativeP2PCall.toggleCamera(),
+  copyToClipboard: (text: string) => NativeP2PCall.copyToClipboard(text),
   // state + events
   getState: (): CallSnapshot => ({
     ...initialSnapshot,

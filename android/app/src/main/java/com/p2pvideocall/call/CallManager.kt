@@ -51,6 +51,9 @@ class CallManager(context: Context, private val emitter: Emitter) {
     private var roomId: String? = null
     private var hostIps: List<String> = emptyList()
 
+    // [UI] this device's LAN addresses (Home footer), kept fresh by the network callback
+    private var localIps: List<String> = NetUtils.localIpv4Addresses()
+
     // client
     private var client: SignalingClient? = null
     private var targetIp: String? = null
@@ -824,10 +827,9 @@ class CallManager(context: Context, private val emitter: Emitter) {
     // ================= Shared internals =================
 
     private fun onNetworkChanged(available: Boolean) {
-        if (role == "host") {
-            val ips = NetUtils.localIpv4Addresses()
-            if (ips != hostIps) { hostIps = ips; emitState() }
-        }
+        val ips = NetUtils.localIpv4Addresses()
+        if (ips != localIps) { localIps = ips; emitState() }
+        if (role == "host" && ips != hostIps) { hostIps = ips; emitState() }
         if (available && role == "client" && connection == "reconnecting" && client == null) {
             reconnectTask?.cancel(false)
             openClient()
@@ -905,7 +907,17 @@ class CallManager(context: Context, private val emitter: Emitter) {
         // [P3]
         "audioInterrupted" to audioInterrupted,
         "remoteBackground" to remoteBackground,
+        // [UI]
+        "localIps" to localIps,
+        "peerIp" to peerIp(),
     )
+
+    /** Host: the client's address from its socket. Client: the host it dialed. */
+    private fun peerIp(): String? = when (role) {
+        "host" -> peerConn?.remoteSocketAddress?.address?.hostAddress
+        "client" -> targetIp
+        else -> null
+    }
 
     private fun generateRoomId(): String {
         val rnd = SecureRandom()

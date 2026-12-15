@@ -1,48 +1,74 @@
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
-import type { Connection } from "../native/P2PCall";
-import { colors } from "../theme";
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from "react-native";
+import type { Connection, Role } from "../native/P2PCall";
+import { colors, radius } from "../theme";
 
-const META: Record<Connection, { label: string; color: string }> = {
-  idle: { label: "Idle", color: colors.muted },
-  starting: { label: "Starting server…", color: colors.warning },
-  listening: { label: "Waiting for a client", color: colors.primary },
-  connecting: { label: "Connecting…", color: colors.warning },
-  connected: { label: "Connected", color: colors.success },
-  reconnecting: { label: "Reconnecting…", color: colors.warning },
-  failed: { label: "Connection failed", color: colors.danger },
-};
-
-export function StatusBadge({
-  connection,
-  detail,
+/** Filled pill with dark text, as in the designs ("Waiting for client", "Connected"). */
+export function Pill({
+  label,
+  color,
+  style,
 }: {
-  connection: Connection;
-  detail?: string;
+  label: string;
+  color: string;
+  style?: StyleProp<ViewStyle>;
 }) {
-  const meta = META[connection];
   return (
-    <View style={[styles.badge, { borderColor: meta.color }]}>
-      <View style={[styles.dot, { backgroundColor: meta.color }]} />
-      <Text style={styles.text}>
-        {meta.label}
-        {detail ? ` · ${detail}` : ""}
-      </Text>
+    <View style={[styles.pill, { backgroundColor: color }, style]}>
+      <Text style={styles.text}>{label}</Text>
     </View>
   );
 }
 
+function meta(connection: Connection, role: Role): { label: string; color: string } {
+  switch (connection) {
+    case "starting":
+      return { label: "Starting server…", color: colors.warning };
+    case "listening":
+      return { label: "Waiting for client", color: colors.warning };
+    case "connecting":
+      return { label: "Connecting…", color: colors.warning };
+    case "connected":
+      return {
+        label: role === "host" ? "Client connected" : "Connected",
+        color: colors.success,
+      };
+    case "reconnecting":
+      return { label: "Reconnecting…", color: colors.warning };
+    case "failed":
+      return { label: "Connection failed", color: colors.danger };
+    default:
+      return { label: "Idle", color: colors.muted };
+  }
+}
+
+export function StatusBadge({
+  connection,
+  role = "none",
+  detail,
+  style,
+}: {
+  connection: Connection;
+  role?: Role;
+  detail?: string;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const m = meta(connection, role);
+  return (
+    <Pill
+      label={detail ? `${m.label} ${detail}` : m.label}
+      color={m.color}
+      style={style}
+    />
+  );
+}
+
 const styles = StyleSheet.create({
-  badge: {
-    flexDirection: "row",
-    alignItems: "center",
+  pill: {
     alignSelf: "flex-start",
-    borderWidth: 1,
-    borderRadius: 999,
+    borderRadius: radius.pill,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    marginBottom: 16,
   },
-  dot: { width: 8, height: 8, borderRadius: 4, marginRight: 8 },
-  text: { color: colors.text, fontSize: 14 },
+  text: { color: colors.onColor, fontSize: 13, fontWeight: "700" },
 });

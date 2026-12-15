@@ -1,57 +1,96 @@
 import React from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import type { RootStackParamList } from "../navigation/types";
-import { Button } from "../components/Button";
 import { useCallStore } from "../store/callStore";
-import { colors } from "../theme";
+import { colors, radius, space } from "../theme";
 
 type Props = NativeStackScreenProps<RootStackParamList, "Home">;
 
 export function HomeScreen({ navigation }: Props) {
-  const deviceName = useCallStore((s) => s.snapshot.deviceName);
+  const insets = useSafeAreaInsets();
+  const localIps = useCallStore((s) => s.snapshot.localIps);
+  const ip = localIps[0];
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>Local P2P Video Call</Text>
+    <View
+      style={[
+        styles.container,
+        { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 },
+      ]}
+    >
+      <Text style={styles.title}>NearCall</Text>
       <Text style={styles.subtitle}>
-        Both phones must be on the same Wi-Fi network or hotspot. No internet or
-        server needed.
+        Video call over local Wi-Fi. No internet needed.
       </Text>
-      <Text style={styles.device}>This device: {deviceName}</Text>
-      <Button
-        title="Host a room"
-        onPress={() => navigation.navigate("HostLobby")}
-      />
-      <Button
-        title="Join a room"
-        variant="secondary"
-        onPress={() => navigation.navigate("ClientDiscover")}
-      />
+
+      <View style={styles.cards}>
+        <ActionCard
+          title="Host a room"
+          body="Start a local server and wait for a client to call."
+          onPress={() => navigation.navigate("HostLobby")}
+        />
+        <ActionCard
+          title="Join a room"
+          body="Find a nearby host or enter its IP address."
+          onPress={() => navigation.navigate("ClientDiscover")}
+        />
+      </View>
+
+      <View style={styles.footerRow}>
+        <View
+          style={[
+            styles.dot,
+            { backgroundColor: ip ? colors.success : colors.warning },
+          ]}
+        />
+        <Text style={styles.footer}>
+          {ip
+            ? `Wi-Fi connected · ${ip}`
+            : "No Wi-Fi or hotspot. Connect both phones to the same network."}
+        </Text>
+      </View>
     </View>
+  );
+}
+
+function ActionCard(props: { title: string; body: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={props.onPress}
+      style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+    >
+      <Text style={styles.cardTitle}>{props.title}</Text>
+      <Text style={styles.cardBody}>{props.body}</Text>
+    </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    padding: 24,
+    backgroundColor: colors.bg,
+    paddingHorizontal: space.screen,
+  },
+  title: { color: colors.text, fontSize: 28, fontWeight: "800" },
+  subtitle: { color: colors.muted, fontSize: 15, lineHeight: 20, marginTop: 10 },
+  cards: { marginTop: 56, gap: 16 },
+  card: {
+    backgroundColor: colors.card,
+    borderRadius: radius.card,
+    minHeight: 140,
+    paddingHorizontal: 16,
     justifyContent: "center",
   },
-  title: {
-    color: colors.text,
-    fontSize: 28,
-    fontWeight: "700",
+  pressed: { opacity: 0.75 },
+  cardTitle: { color: colors.text, fontSize: 19, fontWeight: "700" },
+  cardBody: { color: colors.muted, fontSize: 14, lineHeight: 19, marginTop: 6 },
+  footerRow: {
+    marginTop: "auto",
+    flexDirection: "row",
+    alignItems: "center",
   },
-  subtitle: {
-    color: colors.muted,
-    fontSize: 15,
-    marginTop: 8,
-    lineHeight: 21,
-  },
-  device: {
-    color: colors.muted,
-    fontSize: 13,
-    marginTop: 24,
-    marginBottom: 8,
-  },
+  dot: { width: 7, height: 7, borderRadius: 4, marginRight: 8 },
+  footer: { color: colors.muted, fontSize: 13, flexShrink: 1 },
 });

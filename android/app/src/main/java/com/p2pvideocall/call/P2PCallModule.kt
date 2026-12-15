@@ -6,7 +6,11 @@ import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.module.annotations.ReactModule
 import com.p2pvideocall.specs.NativeP2PCallSpec
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import com.facebook.react.bridge.LifecycleEventListener
+import com.facebook.react.bridge.UiThreadUtil
 
 @ReactModule(name = NativeP2PCallSpec.NAME)
 class P2PCallModule(reactContext: ReactApplicationContext) :
@@ -35,6 +39,14 @@ class P2PCallModule(reactContext: ReactApplicationContext) :
     override fun toggleMicrophone() = manager.toggleMicrophone()
     override fun toggleCamera() = manager.toggleCamera()
     override fun getState(): WritableMap = toWritableMap(manager.getStateBlocking())
+
+    /** [UI] "Copy details" on the Host lobby (RN core has no clipboard API any more). */
+    override fun copyToClipboard(text: String) {
+        UiThreadUtil.runOnUiThread {
+            val cm = reactApplicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("NearCall room", text))
+        }
+    }
     
     // Activity lifecycle
     override fun onHostResume() = manager.onAppForeground()

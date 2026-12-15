@@ -17,6 +17,7 @@ export interface Spec extends TurboModule {
   toggleMicrophone(): void;
   toggleCamera(): void;
   getState(): Object;
+  copyToClipboard(text: string): void;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>("P2PCall");

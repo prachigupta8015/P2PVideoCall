@@ -8,30 +8,19 @@ import type { RootStackParamList } from "./types";
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 
+/** Titles live inside each screen (large in-content headings), so native headers are hidden. */
 export function RootNavigator() {
   return (
     <Stack.Navigator
       screenOptions={{
-        headerStyle: { backgroundColor: colors.bg },
-        headerTintColor: colors.text,
+        headerShown: false,
         contentStyle: { backgroundColor: colors.bg },
+        animation: "slide_from_right",
       }}
     >
-      <Stack.Screen
-        name="Home"
-        component={HomeScreen}
-        options={{ title: "P2P Video Call" }}
-      />
-      <Stack.Screen
-        name="HostLobby"
-        component={HostLobbyScreen}
-        options={{ title: "Host a room" }}
-      />
-      <Stack.Screen
-        name="ClientDiscover"
-        component={ClientDiscoverScreen}
-        options={{ title: "Join a room" }}
-      />
+      <Stack.Screen name="Home" component={HomeScreen} />
+      <Stack.Screen name="HostLobby" component={HostLobbyScreen} />
+      <Stack.Screen name="ClientDiscover" component={ClientDiscoverScreen} />
     </Stack.Navigator>
   );
 }
