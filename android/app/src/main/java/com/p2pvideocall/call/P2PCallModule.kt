@@ -6,12 +6,18 @@ import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.module.annotations.ReactModule
 import com.p2pvideocall.specs.NativeP2PCallSpec
+import com.facebook.react.bridge.LifecycleEventListener
 
 @ReactModule(name = NativeP2PCallSpec.NAME)
 class P2PCallModule(reactContext: ReactApplicationContext) :
-    NativeP2PCallSpec(reactContext), CallManager.Emitter {
+    NativeP2PCallSpec(reactContext), CallManager.Emitter, LifecycleEventListener {
 
     private val manager = CallManager(reactContext, this)
+
+    init {
+        // background / foreground -> CallManager. Removed again in invalidate().
+        reactContext.addLifecycleEventListener(this)
+    }
 
     override fun startLocalServer() = manager.startLocalServer()
     override fun stopLocalServer() = manager.stopLocalServer()
@@ -29,6 +35,11 @@ class P2PCallModule(reactContext: ReactApplicationContext) :
     override fun toggleMicrophone() = manager.toggleMicrophone()
     override fun toggleCamera() = manager.toggleCamera()
     override fun getState(): WritableMap = toWritableMap(manager.getStateBlocking())
+    
+    // Activity lifecycle
+    override fun onHostResume() = manager.onAppForeground()
+    override fun onHostPause() = manager.onAppBackground()
+    override fun onHostDestroy() {}
 
     /** Every native event goes out on ONE channel; JS keeps a single subscription. */
     override fun emit(type: String, payload: Map<String, Any?>) {
@@ -40,6 +51,7 @@ class P2PCallModule(reactContext: ReactApplicationContext) :
 
     /** JS reload / app teardown: release sockets, NSD, timers. */
     override fun invalidate() {
+        reactApplicationContext.removeLifecycleEventListener(this)
         manager.release()
         super.invalidate()
     }

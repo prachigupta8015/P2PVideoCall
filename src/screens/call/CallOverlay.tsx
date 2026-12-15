@@ -22,6 +22,7 @@ export function CallOverlay() {
   if (call === "idle") {
     return null;
   }
+  
   return (
     <View style={styles.overlay}>
       {call === "incoming" ? (

@@ -7,6 +7,7 @@ import { colors } from "../../theme";
 
 export function OutgoingCallScreen() {
   const peerName = useCallStore((s) => s.snapshot.peerName);
+
   return (
     <View style={styles.container}>
       <ActivityIndicator size="large" color={colors.primary} />

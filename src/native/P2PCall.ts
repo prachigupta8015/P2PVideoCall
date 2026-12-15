@@ -48,6 +48,8 @@ export interface CallSnapshot {
   remoteMic: boolean;
   remoteCam: boolean;
   iceState: string;
+  audioInterrupted: boolean; 
+  remoteBackground: boolean;
 }
 
 export type P2PEvent =
@@ -80,6 +82,8 @@ export const initialSnapshot: CallSnapshot = {
   remoteMic: true,
   remoteCam: true,
   iceState: "new",
+  audioInterrupted: false,
+  remoteBackground: false,
 };
 
 const EVENT_NAME = "P2PCallEvent";

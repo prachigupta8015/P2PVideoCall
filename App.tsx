@@ -5,18 +5,7 @@ import { DarkTheme, NavigationContainer } from "@react-navigation/native";
 import { RootNavigator } from "./src/navigation/RootNavigator";
 import { CallOverlay } from "./src/screens/call/CallOverlay";
 import { useCallStore } from "./src/store/callStore";
-
-/** Only reasons worth telling the user about; normal hang-ups end silently. */
-const CALL_END_MESSAGES: Record<string, string> = {
-  declined: "The call was declined.",
-  busy: "The other device is busy.",
-  no_answer: "No answer.",
-  cancelled: "The caller cancelled the call.",
-  connect_timeout:
-    "Could not connect the call. Make sure both devices are on the same network.",
-  connection_failed: "The call connection failed.",
-  peer_left: "The other device disconnected.",
-};
+import { CALL_END_MESSAGES } from "./src/utils/constants";
 
 export default function App() {
   const lastError = useCallStore((s) => s.lastError);

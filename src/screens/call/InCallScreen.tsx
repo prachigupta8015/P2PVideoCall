@@ -5,12 +5,7 @@ import { VideoView } from "../../components/VideoView";
 import { CallControls } from "../../components/CallControls";
 import { useCallStore } from "../../store/callStore";
 import { colors } from "../../theme";
-
-const STATUS: Record<string, string> = {
-  connecting: "Connecting…",
-  active: "Connected",
-  reconnecting: "Reconnecting…",
-};
+import { CONNECT_STATUS } from "../../utils/constants";
 
 export function InCallScreen() {
   const s = useCallStore((st) => st.snapshot);
@@ -25,7 +20,9 @@ export function InCallScreen() {
       ) : (
         <View style={styles.placeholder}>
           <Text style={styles.placeholderText}>
-            {peer} turned off the camera
+            {s.remoteBackground
+              ? `${peer} switched to another app. Video paused`
+              : `${peer} turned off the camera`}
           </Text>
         </View>
       )}
@@ -33,8 +30,13 @@ export function InCallScreen() {
       {/* Top bar */}
       <View style={[styles.topBar, { paddingTop: insets.top + 12 }]}>
         <Text style={styles.peer}>{peer}</Text>
-        <Text style={styles.status}>{STATUS[s.call] ?? s.call}</Text>
+        <Text style={styles.status}>{CONNECT_STATUS[s.call] ?? s.call}</Text>
         {!s.remoteMic && <Text style={styles.muted}>{peer} is muted</Text>}
+        {s.audioInterrupted && (
+          <Text style={styles.muted}>
+            Your audio is paused by another call or app
+          </Text>
+        )}
       </View>
 
       {/* Local preview (picture-in-picture) */}
