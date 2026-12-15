@@ -832,13 +832,8 @@ class CallManager(context: Context, private val emitter: Emitter) {
             reconnectTask?.cancel(false)
             openClient()
         }
-        if (available && role == "client" && connection == "reconnecting" && client == null) {
-            reconnectTask?.cancel(false)
-            openClient()
-        }
         // network came (back) while media is broken -> restart ICE now
         if (available && call == "reconnecting") scheduleIceRestart(NETWORK_RESTART_DELAY_MS)
-    }
     }
 
     private fun updateDiscovery(restart: Boolean = false) {
