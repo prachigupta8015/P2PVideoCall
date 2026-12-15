@@ -6,6 +6,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.module.model.ReactModuleInfo
 import com.facebook.react.module.model.ReactModuleInfoProvider
 import com.p2pvideocall.specs.NativeP2PCallSpec
+import com.facebook.react.uimanager.ViewManager
 
 class P2PCallPackage : BaseReactPackage() {
 
@@ -24,5 +25,8 @@ class P2PCallPackage : BaseReactPackage() {
             ),
         )
     }
-    // Phase 2: override createViewManagers() to add RTCVideoViewManager
+    
+    override fun createViewManagers(
+        reactContext: ReactApplicationContext,
+    ): List<ViewManager<in Nothing, in Nothing>> = listOf(RTCVideoViewManager())
 }

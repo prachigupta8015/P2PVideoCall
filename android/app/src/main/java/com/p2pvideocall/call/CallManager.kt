@@ -1,6 +1,8 @@
 package com.p2pvideocall.call
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
@@ -8,8 +10,12 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
 import org.java_websocket.WebSocket
 import org.json.JSONObject
+import org.webrtc.IceCandidate
+import org.webrtc.PeerConnection.IceConnectionState
+import org.webrtc.SessionDescription
 import java.net.URI
 import java.security.SecureRandom
 import java.util.UUID
@@ -19,7 +25,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Owns ALL connection/call state. Every callback (sockets, NSD, network) is posted onto
+ * Owns ALL connection/call state. Every callback (sockets, NSD, network, WebRTC) is posted onto
  * one single-threaded executor, so state is never touched concurrently -> no races, no locks.
  */
 class CallManager(context: Context, private val emitter: Emitter) {
@@ -33,7 +39,7 @@ class CallManager(context: Context, private val emitter: Emitter) {
     private val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
     private val clientId = UUID.randomUUID().toString()
 
-    // ---------------- state (exec thread only) ----------------
+    // ---------------- connection state (exec thread only) ----------------
     private var role = "none"            // none | host | client
     private var connection = "idle"      // idle | starting | listening | connecting | connected | reconnecting | failed
     private var peerName: String? = null
@@ -55,12 +61,25 @@ class CallManager(context: Context, private val emitter: Emitter) {
     private var reconnectTask: ScheduledFuture<*>? = null
 
     // discovery
-    private var userDiscovery = false      // Join screen is open
-    private var recoveryDiscovery = false  // looking for the host's new IP while reconnecting
+    private var userDiscovery = false
+    private var recoveryDiscovery = false
     private var nsdDiscovering = false
     private val hosts = linkedMapOf<String, NsdHelper.DiscoveredHost>()
 
-    // ---------------- listeners (declared before use) ----------------
+    // [P2] ---------------- call state ----------------
+    private var call = "idle"            // idle | outgoing | incoming | connecting | active | reconnecting
+    private var micEnabled = true
+    private var camEnabled = true
+    private var frontCamera = true
+    private var remoteMic = true
+    private var remoteCam = true
+    private var iceState = "new"
+    private var engine: WebRtcEngine? = null
+    private var callSeq = 0              // bumps on every call start/end -> stale WebRTC callbacks are ignored
+    private var callTimer: ScheduledFuture<*>? = null
+    private val audio = AudioController(appContext)
+
+    // ---------------- listeners ----------------
 
     private val serverListener = object : SignalingServer.Listener {
         override fun onServerStarted(server: SignalingServer) = post {
@@ -80,7 +99,6 @@ class CallManager(context: Context, private val emitter: Emitter) {
 
         override fun onClientOpen(server: SignalingServer, conn: WebSocket) = post {
             if (server !== this@CallManager.server) { conn.close(); return@post }
-            // A socket that never says hello gets dropped.
             schedule(HELLO_TIMEOUT_MS) {
                 if (conn !== peerConn && conn.isOpen) conn.close(CLOSE_POLICY, "hello timeout")
             }
@@ -98,7 +116,10 @@ class CallManager(context: Context, private val emitter: Emitter) {
             if (server !== this@CallManager.server || conn !== peerConn) return@post
             peerConn = null
             peerClientId = null
-            peerName = null
+            // [P2] A ringing call can't continue without signaling. An active call keeps going
+            // (media is peer-to-peer); Phase 3 adds the grace timer for that case.
+            if (call == "incoming") endCallInternal("peer_left")
+            if (call == "idle") peerName = null
             connection = "listening"
             emitEvent("peerDisconnected", mapOf("reason" to reason))
             emitState()
@@ -125,10 +146,10 @@ class CallManager(context: Context, private val emitter: Emitter) {
         }
 
         override fun onDisconnected(client: SignalingClient, reason: String) = post {
-            // Stale sockets (we already replaced / closed them on purpose) are ignored here.
             if (client !== this@CallManager.client) return@post
             this@CallManager.client = null
             if (role != "client") return@post
+            if (call == "outgoing") endCallInternal("peer_left") // [P2]
             if (!joinedOnce) {
                 failClient(
                     "CONNECT_FAILED",
@@ -148,7 +169,6 @@ class CallManager(context: Context, private val emitter: Emitter) {
 
         override fun onHostFound(host: NsdHelper.DiscoveredHost) = post {
             hosts[host.serviceName] = host
-            // Host's IP changed (e.g. Wi-Fi rejoined): follow it by room ID.
             if (role == "client" && connection == "reconnecting" && host.roomId == targetRoom &&
                 (host.ip != targetIp || host.port != targetPort)
             ) {
@@ -188,7 +208,7 @@ class CallManager(context: Context, private val emitter: Emitter) {
         }
     }
 
-    // ================= Public API (called from the RN module) =================
+    // ================= Public API: connection =================
 
     fun startLocalServer() = post {
         if (role == "host" && server != null) { emitState(); return@post }
@@ -222,7 +242,6 @@ class CallManager(context: Context, private val emitter: Emitter) {
         emitState()
     }
 
-    /** Manual retry after "failed", or skip the current backoff wait. */
     fun reconnect() = post {
         if (role != "client" || targetIp == null) return@post
         reconnectTask?.cancel(false)
@@ -252,6 +271,89 @@ class CallManager(context: Context, private val emitter: Emitter) {
         emitState()
     }
 
+    // [P2] ================= Public API: call =================
+
+    /** Client -> Host. */
+    fun startVideoCall() = post {
+        if (role != "client" || connection != "connected" || call != "idle") {
+            emitError("CALL_NOT_ALLOWED", "Connect to a host before starting a call.")
+            return@post
+        }
+        if (!hasMediaPermissions()) {
+            emitError("PERMISSION_DENIED", "Camera and microphone permissions are required for a video call.")
+            return@post
+        }
+        call = "outgoing"
+        sendToPeer(MsgType.CALL_REQUEST) { put("name", deviceName) }
+        cancelCallTimer()
+        callTimer = schedule(RING_TIMEOUT_MS) {
+            if (call == "outgoing") {
+                sendToPeer(MsgType.CALL_CANCEL)
+                endCallInternal("no_answer")
+            }
+        }
+        emitState()
+    }
+
+    /** Host accepts the ringing call. */
+    fun acceptCall() = post {
+        if (role != "host" || call != "incoming") return@post
+        if (!hasMediaPermissions()) {
+            emitError("PERMISSION_DENIED", "Camera and microphone permissions are required to accept the call.")
+            return@post
+        }
+        call = "connecting"
+        startMedia()
+        sendToPeer(MsgType.CALL_ACCEPT) // client will now send the offer
+        emitState()
+    }
+
+    fun rejectCall() = post {
+        if (role != "host" || call != "incoming") return@post
+        sendToPeer(MsgType.CALL_REJECT) { put("reason", "declined") }
+        endCallInternal("local_declined")
+    }
+
+    /** Cancel an outgoing call, decline an incoming one, or hang up an active one. */
+    fun endCall() = post {
+        when (call) {
+            "idle" -> return@post
+            "incoming" -> sendToPeer(MsgType.CALL_REJECT) { put("reason", "declined") }
+            "outgoing" -> sendToPeer(MsgType.CALL_CANCEL)
+            else -> sendToPeer(MsgType.HANGUP) { put("reason", "remote_hangup") }
+        }
+        endCallInternal("local_hangup")
+    }
+
+    fun toggleMicrophone() = post {
+        val e = engine ?: return@post
+        micEnabled = !micEnabled
+        e.setMicEnabled(micEnabled)
+        sendMediaState()
+        emitState()
+    }
+
+    fun toggleCamera() = post {
+        val e = engine ?: return@post
+        camEnabled = !camEnabled
+        e.setCameraEnabled(camEnabled)
+        sendMediaState()
+        emitState()
+    }
+
+    fun switchCamera() = post {
+        val e = engine ?: return@post
+        if (!camEnabled) return@post // capturer is stopped; nothing to switch
+        val seq = callSeq
+        e.switchCamera { isFront ->
+            post {
+                if (seq != callSeq) return@post
+                frontCamera = isFront
+                emitState()
+            }
+        }
+    }
+
     fun getStateBlocking(): Map<String, Any?> =
         try {
             exec.submit(Callable { snapshot() }).get(1, TimeUnit.SECONDS)
@@ -279,7 +381,6 @@ class CallManager(context: Context, private val emitter: Emitter) {
         val current = peerConn
         if (current != null && current !== conn) {
             if (current.isOpen && cid != peerClientId) { reject(conn, "room_full"); return }
-            // Same client reconnecting before we noticed the old socket died -> replace it.
             peerConn = null
             current.close(CLOSE_NORMAL, "replaced by reconnect")
         }
@@ -340,7 +441,7 @@ class CallManager(context: Context, private val emitter: Emitter) {
             failClient("RECONNECT_FAILED", "Lost connection to the host and could not reconnect.")
             return
         }
-        val delay = minOf(MAX_BACKOFF_MS, 1000L shl reconnectAttempt) // 1,2,4,8,8,8...
+        val delay = minOf(MAX_BACKOFF_MS, 1000L shl reconnectAttempt)
         reconnectAttempt++
         connection = "reconnecting"
         recoveryDiscovery = true
@@ -353,6 +454,7 @@ class CallManager(context: Context, private val emitter: Emitter) {
     }
 
     private fun failClient(code: String, message: String) {
+        if (call != "idle") endCallInternal("peer_left") // [P2]
         reconnectTask?.cancel(false)
         reconnectTask = null
         recoveryDiscovery = false
@@ -369,12 +471,184 @@ class CallManager(context: Context, private val emitter: Emitter) {
         else -> "The host refused the connection ($reason)."
     }
 
-    // ================= Shared internals =================
+    // [P2] ================= Call signaling =================
 
-    /** Phase 2 adds call signaling here (call_request, offer, answer, ice, hangup...). */
     private fun handlePeerMessage(msg: JSONObject) {
-        Log.d(TAG, "Unhandled signal: ${msg.optString("type")}")
+        when (msg.optString("type")) {
+            MsgType.CALL_REQUEST -> if (role == "host") onCallRequest(msg)
+            MsgType.CALL_CANCEL -> if (role == "host" && call == "incoming") endCallInternal("cancelled")
+            MsgType.CALL_ACCEPT -> if (role == "client") onCallAccepted()
+            MsgType.CALL_REJECT -> if (role == "client" && call == "outgoing") {
+                endCallInternal(msg.optString("reason", "declined"))
+            }
+            MsgType.OFFER -> onRemoteOffer(msg.optString("sdp"))
+            MsgType.ANSWER -> onRemoteAnswer(msg.optString("sdp"))
+            MsgType.ICE -> engine?.addRemoteIceCandidate(
+                IceCandidate(msg.optString("sdpMid"), msg.optInt("sdpMLineIndex"), msg.optString("candidate")),
+            )
+            MsgType.MEDIA_STATE -> {
+                remoteMic = msg.optBoolean("mic", true)
+                remoteCam = msg.optBoolean("cam", true)
+                emitState()
+            }
+            MsgType.HANGUP -> endCallInternal("remote_hangup")
+            else -> Log.d(TAG, "Unhandled signal: ${msg.optString("type")}")
+        }
     }
+
+    private fun onCallRequest(msg: JSONObject) {
+        if (call != "idle") {
+            sendToPeer(MsgType.CALL_REJECT) { put("reason", "busy") }
+            return
+        }
+        call = "incoming"
+        peerName = msg.optString("name", peerName ?: "Unknown device")
+        emitEvent("incomingCall", mapOf("name" to peerName))
+        emitState()
+    }
+
+    /** Client: host accepted -> start media and send the offer. */
+    private fun onCallAccepted() {
+        if (call != "outgoing") return
+        call = "connecting"
+        val seq = startMedia()
+        engine?.createOffer { sdp, err ->
+            post {
+                if (seq != callSeq) return@post
+                if (sdp == null) failCall(err ?: "createOffer failed")
+                else sendToPeer(MsgType.OFFER) { put("sdp", sdp) }
+            }
+        }
+        emitState()
+    }
+
+    /** Host: got the offer -> answer it. */
+    private fun onRemoteOffer(sdp: String) {
+        val e = engine ?: return
+        val seq = callSeq
+        e.setRemoteDescription(SessionDescription.Type.OFFER, sdp) { err ->
+            post {
+                if (seq != callSeq) return@post
+                if (err != null) { failCall(err); return@post }
+                engine?.createAnswer { answer, err2 ->
+                    post {
+                        if (seq != callSeq) return@post
+                        if (answer == null) failCall(err2 ?: "createAnswer failed")
+                        else sendToPeer(MsgType.ANSWER) { put("sdp", answer) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Client: got the answer. */
+    private fun onRemoteAnswer(sdp: String) {
+        val e = engine ?: return
+        val seq = callSeq
+        e.setRemoteDescription(SessionDescription.Type.ANSWER, sdp) { err ->
+            post { if (seq == callSeq && err != null) failCall(err) }
+        }
+    }
+
+    /** Creates engine + local media + PeerConnection. Returns this call's sequence id. */
+    private fun startMedia(): Int {
+        cancelCallTimer()
+        val seq = ++callSeq
+        audio.start()
+        val e = WebRtcEngine(appContext, makeEngineListener(seq))
+        engine = e
+        e.startLocalMedia()
+        frontCamera = e.isFrontCamera
+        e.createPeerConnection()
+        callTimer = schedule(MEDIA_CONNECT_TIMEOUT_MS) {
+            if (seq == callSeq && call == "connecting") {
+                sendToPeer(MsgType.HANGUP) { put("reason", "connect_timeout") }
+                endCallInternal("connect_timeout")
+            }
+        }
+        return seq
+    }
+
+    private fun makeEngineListener(seq: Int) = object : WebRtcEngine.Listener {
+        override fun onLocalIceCandidate(candidate: IceCandidate) = post {
+            if (seq != callSeq) return@post
+            sendToPeer(MsgType.ICE) {
+                put("candidate", candidate.sdp)
+                put("sdpMid", candidate.sdpMid)
+                put("sdpMLineIndex", candidate.sdpMLineIndex)
+            }
+        }
+
+        override fun onIceConnectionChange(state: IceConnectionState) = post {
+            if (seq != callSeq || engine == null) return@post
+            iceState = state.name.lowercase()
+            when (state) {
+                IceConnectionState.CONNECTED, IceConnectionState.COMPLETED ->
+                    if (call == "connecting" || call == "reconnecting") {
+                        call = "active"
+                        cancelCallTimer()
+                    }
+                IceConnectionState.DISCONNECTED -> if (call == "active") call = "reconnecting"
+                IceConnectionState.FAILED -> { failCall("Media connection failed."); return@post }
+                else -> {}
+            }
+            emitState()
+        }
+
+        override fun onError(message: String) = post {
+            if (seq == callSeq) emitError("MEDIA_ERROR", message)
+        }
+    }
+
+    private fun failCall(message: String) {
+        emitError("MEDIA_ERROR", message)
+        sendToPeer(MsgType.HANGUP) { put("reason", "connection_failed") }
+        endCallInternal("connection_failed")
+    }
+
+    /** The ONE place a call ends: releases every media resource and resets call state. */
+    private fun endCallInternal(reason: String) {
+        if (call == "idle") return
+        cancelCallTimer()
+        callSeq++ // invalidate pending callbacks from this call
+        engine?.dispose()
+        engine = null
+        audio.stop()
+        call = "idle"
+        iceState = "new"
+        micEnabled = true
+        camEnabled = true
+        frontCamera = true
+        remoteMic = true
+        remoteCam = true
+        emitEvent("callEnded", mapOf("reason" to reason))
+        emitState()
+    }
+
+    private fun sendMediaState() = sendToPeer(MsgType.MEDIA_STATE) {
+        put("mic", micEnabled)
+        put("cam", camEnabled)
+    }
+
+    private fun sendToPeer(type: String, build: JSONObject.() -> Unit = {}) {
+        val text = Signal.encode(type, build)
+        when (role) {
+            "host" -> peerConn?.safeSend(text)
+            "client" -> client?.safeSend(text)
+        }
+    }
+
+    private fun cancelCallTimer() {
+        callTimer?.cancel(false)
+        callTimer = null
+    }
+
+    private fun hasMediaPermissions(): Boolean =
+        listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).all {
+            ContextCompat.checkSelfPermission(appContext, it) == PackageManager.PERMISSION_GRANTED
+        }
+
+    // ================= Shared internals =================
 
     private fun onNetworkChanged(available: Boolean) {
         if (role == "host") {
@@ -382,7 +656,6 @@ class CallManager(context: Context, private val emitter: Emitter) {
             if (ips != hostIps) { hostIps = ips; emitState() }
         }
         if (available && role == "client" && connection == "reconnecting" && client == null) {
-            // Wi-Fi is back: don't wait for the backoff timer.
             reconnectTask?.cancel(false)
             openClient()
         }
@@ -401,10 +674,15 @@ class CallManager(context: Context, private val emitter: Emitter) {
     }
 
     private fun resetInternal() {
+        // [P2] end any call first, while the socket still exists to tell the peer
+        if (call != "idle") {
+            sendToPeer(MsgType.HANGUP) { put("reason", "peer_left") }
+            endCallInternal("local_hangup")
+        }
         // client side
         reconnectTask?.cancel(false)
         reconnectTask = null
-        client?.let { client = null; it.close() } // null first -> its onDisconnected is ignored
+        client?.let { client = null; it.close() }
         recoveryDiscovery = false
         updateDiscovery()
         targetIp = null
@@ -439,6 +717,14 @@ class CallManager(context: Context, private val emitter: Emitter) {
         "hosts" to hosts.values.map {
             mapOf("serviceName" to it.serviceName, "name" to it.name, "roomId" to it.roomId, "ip" to it.ip, "port" to it.port)
         },
+        // [P2]
+        "call" to call,
+        "micEnabled" to micEnabled,
+        "camEnabled" to camEnabled,
+        "frontCamera" to frontCamera,
+        "remoteMic" to remoteMic,
+        "remoteCam" to remoteCam,
+        "iceState" to iceState,
     )
 
     private fun generateRoomId(): String {
@@ -482,8 +768,10 @@ class CallManager(context: Context, private val emitter: Emitter) {
         private const val HELLO_TIMEOUT_MS = 5000L
         private const val MAX_RECONNECT_ATTEMPTS = 8
         private const val MAX_BACKOFF_MS = 8000L
+        private const val RING_TIMEOUT_MS = 30_000L          // [P2] unanswered call
+        private const val MEDIA_CONNECT_TIMEOUT_MS = 20_000L // [P2] accepted but ICE never connected
         private const val CLOSE_NORMAL = 1000
         private const val CLOSE_POLICY = 1008
-        private const val ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // no 0/O/1/I
+        private const val ROOM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
     }
 }

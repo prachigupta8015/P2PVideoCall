@@ -1,5 +1,5 @@
-import { create } from "zustand";
 import type { EmitterSubscription } from "react-native";
+import { create } from "zustand";
 import { P2PCall, initialSnapshot, type CallSnapshot } from "../native/P2PCall";
 
 interface AppError {
@@ -8,12 +8,18 @@ interface AppError {
   at: number;
 }
 
+interface CallEnd {
+  reason: string;
+  at: number;
+}
+
 interface CallStore {
   snapshot: CallSnapshot;
   lastError: AppError | null;
-  /** Idempotent: guarantees exactly ONE native subscription. Returns cleanup. */
+  lastCallEnd: CallEnd | null;
   init: () => () => void;
   clearError: () => void;
+  clearCallEnd: () => void;
 }
 
 let subscription: EmitterSubscription | null = null;
@@ -21,6 +27,7 @@ let subscription: EmitterSubscription | null = null;
 export const useCallStore = create<CallStore>((set) => ({
   snapshot: initialSnapshot,
   lastError: null,
+  lastCallEnd: null,
 
   init: () => {
     if (!subscription) {
@@ -41,8 +48,11 @@ export const useCallStore = create<CallStore>((set) => ({
               },
             });
             break;
+          case "callEnded":
+            set({ lastCallEnd: { reason: event.reason, at: Date.now() } });
+            break;
           default:
-            break; // peerConnected / peerDisconnected are already reflected in state
+            break;
         }
       });
     }
@@ -53,4 +63,5 @@ export const useCallStore = create<CallStore>((set) => ({
   },
 
   clearError: () => set({ lastError: null }),
+  clearCallEnd: () => set({ lastCallEnd: null }),
 }));

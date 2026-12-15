@@ -10,6 +10,13 @@ export type Connection =
   | "connected"
   | "reconnecting"
   | "failed";
+export type CallState =
+  | "idle"
+  | "outgoing"
+  | "incoming"
+  | "connecting"
+  | "active"
+  | "reconnecting";
 
 export interface DiscoveredHost {
   serviceName: string;
@@ -34,13 +41,22 @@ export interface CallSnapshot {
   maxReconnectAttempts: number;
   discovering: boolean;
   hosts: DiscoveredHost[];
+  call: CallState;
+  micEnabled: boolean;
+  camEnabled: boolean;
+  frontCamera: boolean;
+  remoteMic: boolean;
+  remoteCam: boolean;
+  iceState: string;
 }
 
 export type P2PEvent =
   | ({ type: "state" } & CallSnapshot)
   | { type: "error"; code: string; message: string }
   | { type: "peerConnected"; name: string }
-  | { type: "peerDisconnected"; reason: string };
+  | { type: "peerDisconnected"; reason: string }
+  | { type: "incomingCall"; name: string }
+  | { type: "callEnded"; reason: string };
 
 export const initialSnapshot: CallSnapshot = {
   role: "none",
@@ -57,11 +73,19 @@ export const initialSnapshot: CallSnapshot = {
   maxReconnectAttempts: 8,
   discovering: false,
   hosts: [],
+  call: "idle",
+  micEnabled: true,
+  camEnabled: true,
+  frontCamera: true,
+  remoteMic: true,
+  remoteCam: true,
+  iceState: "new",
 };
 
 const EVENT_NAME = "P2PCallEvent";
 
 export const P2PCall = {
+  // connection
   startLocalServer: () => NativeP2PCall.startLocalServer(),
   stopLocalServer: () => NativeP2PCall.stopLocalServer(),
   startDiscovery: () => NativeP2PCall.startDiscovery(),
@@ -70,6 +94,15 @@ export const P2PCall = {
     NativeP2PCall.connectToHost(ip, port, roomId),
   reconnect: () => NativeP2PCall.reconnect(),
   disconnect: () => NativeP2PCall.disconnect(),
+  // call
+  startVideoCall: () => NativeP2PCall.startVideoCall(),
+  acceptCall: () => NativeP2PCall.acceptCall(),
+  rejectCall: () => NativeP2PCall.rejectCall(),
+  endCall: () => NativeP2PCall.endCall(),
+  switchCamera: () => NativeP2PCall.switchCamera(),
+  toggleMicrophone: () => NativeP2PCall.toggleMicrophone(),
+  toggleCamera: () => NativeP2PCall.toggleCamera(),
+  // state + events
   getState: (): CallSnapshot => ({
     ...initialSnapshot,
     ...(NativeP2PCall.getState() as Partial<CallSnapshot>),

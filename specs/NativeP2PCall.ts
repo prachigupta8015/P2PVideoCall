@@ -9,6 +9,13 @@ export interface Spec extends TurboModule {
   connectToHost(ip: string, port: number, roomId: string): void;
   reconnect(): void;
   disconnect(): void;
+  startVideoCall(): void;
+  acceptCall(): void;
+  rejectCall(): void;
+  endCall(): void;
+  switchCamera(): void;
+  toggleMicrophone(): void;
+  toggleCamera(): void;
   getState(): Object;
 }
 

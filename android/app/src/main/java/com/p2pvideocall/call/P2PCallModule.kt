@@ -21,6 +21,13 @@ class P2PCallModule(reactContext: ReactApplicationContext) :
         manager.connectToHost(ip.trim(), port.toInt(), roomId.trim().uppercase())
     override fun reconnect() = manager.reconnect()
     override fun disconnect() = manager.disconnect()
+    override fun startVideoCall() = manager.startVideoCall()
+    override fun acceptCall() = manager.acceptCall()
+    override fun rejectCall() = manager.rejectCall()
+    override fun endCall() = manager.endCall()
+    override fun switchCamera() = manager.switchCamera()
+    override fun toggleMicrophone() = manager.toggleMicrophone()
+    override fun toggleCamera() = manager.toggleCamera()
     override fun getState(): WritableMap = toWritableMap(manager.getStateBlocking())
 
     /** Every native event goes out on ONE channel; JS keeps a single subscription. */

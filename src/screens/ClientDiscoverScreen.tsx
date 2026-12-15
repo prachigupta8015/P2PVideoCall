@@ -14,6 +14,7 @@ import { StatusBadge } from "../components/StatusBadge";
 import { P2PCall, type DiscoveredHost } from "../native/P2PCall";
 import { useCallStore } from "../store/callStore";
 import { colors } from "../theme";
+import { ensureCallPermissions } from "../utils/permissions";
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
@@ -71,7 +72,16 @@ export function ClientDiscoverScreen() {
             {s.targetIp}:{s.targetPort} · Room {s.targetRoom}
           </Text>
         </View>
-        {/* Phase 2: "Start video call" button goes here when connection === 'connected' */}
+        {s.connection === "connected" && s.call === "idle" && (
+          <Button
+            title="Start video call"
+            onPress={async () => {
+              if (await ensureCallPermissions()) {
+                P2PCall.startVideoCall();
+              }
+            }}
+          />
+        )}
         {(s.connection === "failed" || s.connection === "reconnecting") && (
           <Button title="Retry now" onPress={P2PCall.reconnect} />
         )}
