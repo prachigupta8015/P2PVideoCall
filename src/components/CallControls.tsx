@@ -1,57 +1,64 @@
 import React from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, View } from "react-native";
+import {
+  Mic,
+  MicOff,
+  PhoneOff,
+  SwitchCamera,
+  Video,
+  VideoOff,
+} from "lucide-react-native";
 import { P2PCall } from "../native/P2PCall";
 import { colors } from "../theme";
+import { RoundButton } from "./RoundButton";
 
 interface Props {
   micEnabled: boolean;
   camEnabled: boolean;
+  bottomInset: number;
 }
 
-export function CallControls({ micEnabled, camEnabled }: Props) {
+/**
+ * Mic · Camera · Flip · End. Each icon shows the CURRENT state (Mic = live, MicOff = muted);
+ * a white button means "this is currently off", matching the usual call-app convention.
+ */
+export function CallControls({ micEnabled, camEnabled, bottomInset }: Props) {
   return (
-    <View style={styles.bar}>
-      <Control
-        label={micEnabled ? "Mute" : "Unmute"}
-        active={!micEnabled}
+    <View style={[styles.bar, { bottom: bottomInset + 48 }]}>
+      <RoundButton
+        size={56}
+        icon={micEnabled ? Mic : MicOff}
+        label={micEnabled ? "Mute microphone" : "Unmute microphone"}
+        color={micEnabled ? colors.cardAlt : colors.text}
+        textColor={micEnabled ? colors.text : colors.onColor}
         onPress={P2PCall.toggleMicrophone}
       />
-      <Control
-        label={camEnabled ? "Cam off" : "Cam on"}
-        active={!camEnabled}
+      <RoundButton
+        size={56}
+        icon={camEnabled ? Video : VideoOff}
+        label={camEnabled ? "Turn camera off" : "Turn camera on"}
+        color={camEnabled ? colors.cardAlt : colors.text}
+        textColor={camEnabled ? colors.text : colors.onColor}
         onPress={P2PCall.toggleCamera}
       />
-      <Control
-        label="Flip"
+      <RoundButton
+        size={56}
+        icon={SwitchCamera}
+        label="Switch camera"
+        color={colors.cardAlt}
+        textColor={colors.text}
         disabled={!camEnabled}
         onPress={P2PCall.switchCamera}
       />
-      <Control label="End" danger onPress={P2PCall.endCall} />
+      <RoundButton
+        size={56}
+        icon={PhoneOff}
+        label="End call"
+        color={colors.danger}
+        textColor={colors.text}
+        onPress={P2PCall.endCall}
+      />
     </View>
-  );
-}
-
-function Control(props: {
-  label: string;
-  onPress: () => void;
-  active?: boolean;
-  danger?: boolean;
-  disabled?: boolean;
-}) {
-  const { label, onPress, active, danger, disabled } = props;
-  return (
-    <Pressable
-      onPress={onPress}
-      disabled={disabled}
-      style={({ pressed }) => [
-        styles.btn,
-        active && styles.btnActive,
-        danger && styles.btnDanger,
-        (pressed || disabled) && styles.btnDim,
-      ]}
-    >
-      <Text style={[styles.label, active && styles.labelActive]}>{label}</Text>
-    </Pressable>
   );
 }
 
@@ -60,21 +67,8 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 0,
     right: 0,
-    bottom: 40,
     flexDirection: "row",
-    justifyContent: "space-evenly",
-  },
-  btn: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.18)",
+    gap: 16,
   },
-  btnActive: { backgroundColor: colors.text },
-  btnDanger: { backgroundColor: colors.danger },
-  btnDim: { opacity: 0.5 },
-  label: { color: colors.text, fontSize: 13, fontWeight: "600" },
-  labelActive: { color: colors.bg },
 });

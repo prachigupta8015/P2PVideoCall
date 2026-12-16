@@ -1,13 +1,18 @@
+import { Check, X } from "lucide-react-native";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { Button } from "../../components/Button";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Avatar } from "../../components/Avatar";
+import { RoundButton } from "../../components/RoundButton";
 import { P2PCall } from "../../native/P2PCall";
 import { useCallStore } from "../../store/callStore";
-import { ensureCallPermissions } from "../../utils/permissions";
 import { colors } from "../../theme";
+import { formatRoomId } from "../../utils/format";
+import { ensureCallPermissions } from "../../utils/permissions";
 
 export function IncomingCallScreen() {
-  const peerName = useCallStore((s) => s.snapshot.peerName);
+  const s = useCallStore((st) => st.snapshot);
+  const insets = useSafeAreaInsets();
 
   const accept = async () => {
     if (await ensureCallPermissions()) {
@@ -15,21 +20,42 @@ export function IncomingCallScreen() {
     }
   };
 
+  const details = [s.peerIp, s.roomId ? `Room ${formatRoomId(s.roomId)}` : null]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
-    <View style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        {
+          paddingTop: insets.top + 100,
+          paddingBottom: insets.bottom + 48,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
+    >
       <Text style={styles.caption}>Incoming video call</Text>
-      <Text style={styles.name}>{peerName ?? "Unknown device"}</Text>
+      <View style={styles.avatar}>
+        <Avatar name={s.peerName} ringColor={colors.success} />
+      </View>
+      <Text style={styles.name}>{s.peerName ?? "Unknown device"}</Text>
+      {details ? <Text style={styles.details}>{details}</Text> : null}
+
       <View style={styles.actions}>
-        <Button
-          title="Decline"
-          variant="danger"
+        <RoundButton
+          icon={X}
+          caption="Reject"
+          color={colors.danger}
           onPress={P2PCall.rejectCall}
-          style={styles.action}
         />
-        <Button
-          title="Accept"
+        <RoundButton
+          icon={Check}
+          caption="Accept"
+          color={colors.success}
+          textColor={colors.text}
           onPress={accept}
-          style={[styles.action, styles.accept]}
         />
       </View>
     </View>
@@ -37,16 +63,15 @@ export function IncomingCallScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, justifyContent: "center", padding: 24 },
-  caption: { color: colors.muted, fontSize: 16, textAlign: "center" },
-  name: {
-    color: colors.text,
-    fontSize: 30,
-    fontWeight: "700",
-    textAlign: "center",
-    marginTop: 8,
+  container: { flex: 1, alignItems: "center", backgroundColor: colors.bg },
+  caption: { color: colors.muted, fontSize: 15 },
+  avatar: { marginTop: 36 },
+  name: { color: colors.text, fontSize: 26, fontWeight: "800", marginTop: 28 },
+  details: { color: colors.muted, fontSize: 14, marginTop: 8 },
+  actions: {
+    marginTop: "auto",
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: 64,
   },
-  actions: { flexDirection: "row", marginTop: 60, gap: 16 },
-  action: { flex: 1 },
-  accept: { backgroundColor: colors.success },
 });

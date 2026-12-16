@@ -37,7 +37,15 @@ class CallManager(context: Context, private val emitter: Emitter) {
     private val appContext = context.applicationContext
     private val exec = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "p2p-call-manager") }
     private val deviceName = "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} ${Build.MODEL}"
-    private val clientId = UUID.randomUUID().toString()
+    /**
+     * Stable per install: after an app restart the host recognises us and replaces our old (not yet
+     * timed-out) socket, instead of rejecting the rejoin as "room full".
+     */
+    private val clientId: String = appContext.getSharedPreferences("nearcall", Context.MODE_PRIVATE).let { prefs ->
+        prefs.getString("clientId", null) ?: UUID.randomUUID().toString().also {
+            prefs.edit().putString("clientId", it).apply()
+        }
+    }
 
     // ---------------- connection state (exec thread only) ----------------
     private var role = "none"            // none | host | client
@@ -50,6 +58,13 @@ class CallManager(context: Context, private val emitter: Emitter) {
     private var peerClientId: String? = null
     private var roomId: String? = null
     private var hostIps: List<String> = emptyList()
+
+    // [UI] this device's LAN addresses (Home footer), kept fresh by the network callback
+    private var localIps: List<String> = NetUtils.localIpv4Addresses()
+
+    // Leave-room policy: why we last left a room on our own (background / host_left / app_closed)
+    private var leftReason: String? = null
+    private var backgroundLeaveTask: ScheduledFuture<*>? = null
 
     // client
     private var client: SignalingClient? = null
@@ -117,6 +132,10 @@ class CallManager(context: Context, private val emitter: Emitter) {
             if (server !== this@CallManager.server) return@post
             when (msg.optString("type")) {
                 MsgType.HELLO -> handleHello(conn, msg)
+                MsgType.BYE -> if (conn === peerConn) {
+                    onHostPeerGone("client_left", leftOnPurpose = true)
+                    conn.close(CLOSE_NORMAL, "bye")
+                }
                 else -> if (conn === peerConn) handlePeerMessage(msg)
             }
         }
@@ -125,15 +144,7 @@ class CallManager(context: Context, private val emitter: Emitter) {
         // (media is peer-to-peer); the client reconnects and ICE recovery covers the rest.
         override fun onClientClosed(server: SignalingServer, conn: WebSocket, reason: String) = post {
             if (server !== this@CallManager.server || conn !== peerConn) return@post
-            peerConn = null
-            peerClientId = null
-            // [P2] A ringing call can't continue without signaling. An active call keeps going
-            // (media is peer-to-peer); Phase 3 adds the grace timer for that case.
-            if (call == "incoming") endCallInternal("peer_left")
-            if (call == "idle") peerName = null
-            connection = "listening"
-            emitEvent("peerDisconnected", mapOf("reason" to reason))
-            emitState()
+            onHostPeerGone(reason, leftOnPurpose = false)
         }
     }
 
@@ -151,6 +162,7 @@ class CallManager(context: Context, private val emitter: Emitter) {
             if (client !== this@CallManager.client) return@post
             when (msg.optString("type")) {
                 MsgType.WELCOME -> onJoined(msg.optString("name", "Host"))
+                MsgType.BYE -> onHostLeft()
                 MsgType.REJECT -> failClient("JOIN_REJECTED", rejectText(msg.optString("reason")))
                 else -> handlePeerMessage(msg)
             }
@@ -247,6 +259,7 @@ class CallManager(context: Context, private val emitter: Emitter) {
     }
 
     fun stopLocalServer() = post {
+        sendBye("host_stopped") // client goes straight back to discovery instead of retrying ~47 s
         resetInternal()
         emitState()
     }
@@ -274,7 +287,10 @@ class CallManager(context: Context, private val emitter: Emitter) {
     }
 
     fun disconnect() = post {
-        if (role == "client") resetInternal()
+        if (role == "client") {
+            sendBye("client_left")
+            resetInternal()
+        }
         emitState()
     }
 
@@ -378,6 +394,8 @@ class CallManager(context: Context, private val emitter: Emitter) {
 
     fun onAppForeground() = post {
         appInForeground = true
+        cancelBackgroundLeave()
+        updateDiscovery()
         if (engine != null) {
             ensureCallService()                        // deferred if the call started in background
             if (audioInterrupted) audio.requestFocus() // permanent focus loss: take it back
@@ -394,11 +412,19 @@ class CallManager(context: Context, private val emitter: Emitter) {
     /** Video pauses (camera released); audio keeps flowing via the foreground service. */
     fun onAppBackground() = post {
         appInForeground = false
+        updateDiscovery()          // stop NSD scanning while nobody is looking
+        scheduleBackgroundLeave()  // outside a call: leave the room after a short grace period
         if (engine != null) {
             applyLocalMedia()
             sendMediaState()
             emitState()
         }
+    }
+
+    /** Activity finished (Back out of the app, or swiped from Recents without a call): leave now. */
+    fun onAppClosed() = post {
+        cancelBackgroundLeave()
+        if (call == "idle") leaveRoom("app_closed")
     }
 
     fun getStateBlocking(): Map<String, Any?> =
@@ -439,6 +465,21 @@ class CallManager(context: Context, private val emitter: Emitter) {
         connection = "connected"
         conn.safeSend(Signal.encode(MsgType.WELCOME) { put("name", deviceName) })
         emitEvent("peerConnected", mapOf("name" to peerName))
+        emitState()
+    }
+
+    /**
+     * Host: the client's socket is gone. If it said BYE it left on purpose, so any call ends now.
+     * Otherwise only a ringing call ends; an active call keeps going (media is peer-to-peer) while the
+     * client reconnects, and ICE recovery decides if it is lost.
+     */
+    private fun onHostPeerGone(reason: String, leftOnPurpose: Boolean) {
+        peerConn = null
+        peerClientId = null
+        if (call == "incoming" || (leftOnPurpose && call != "idle")) endCallInternal("peer_left")
+        if (call == "idle") peerName = null
+        connection = "listening"
+        emitEvent("peerDisconnected", mapOf("reason" to reason))
         emitState()
     }
 
@@ -531,8 +572,15 @@ class CallManager(context: Context, private val emitter: Emitter) {
     private fun handlePeerMessage(msg: JSONObject) {
         when (msg.optString("type")) {
             MsgType.CALL_REQUEST -> if (role == "host") onCallRequest(msg)
-            MsgType.CALL_CANCEL -> if (role == "host" && call == "incoming") endCallInternal("cancelled")
-            MsgType.CALL_ACCEPT -> if (role == "client") onCallAccepted()
+            // "connecting": the client cancelled at the same moment we accepted.
+            MsgType.CALL_CANCEL -> if (role == "host" && (call == "incoming" || call == "connecting")) {
+                endCallInternal("cancelled")
+            }
+            MsgType.CALL_ACCEPT -> if (role == "client") {
+                // Accept crossed our cancel: tell the host so it doesn't sit on "Connecting…" with the camera on.
+                if (call == "idle") sendToPeer(MsgType.HANGUP) { put("reason", "cancelled") }
+                else onCallAccepted()
+            }
             MsgType.CALL_REJECT -> if (role == "client" && call == "outgoing") {
                 endCallInternal(msg.optString("reason", "declined"))
             }
@@ -794,6 +842,7 @@ class CallManager(context: Context, private val emitter: Emitter) {
         remoteBackground = false
         awaitingAnswer = false
         emitEvent("callEnded", mapOf("reason" to reason))
+        if (!appInForeground) scheduleBackgroundLeave() // call ended while we're in background
         emitState()
     }
 
@@ -824,10 +873,9 @@ class CallManager(context: Context, private val emitter: Emitter) {
     // ================= Shared internals =================
 
     private fun onNetworkChanged(available: Boolean) {
-        if (role == "host") {
-            val ips = NetUtils.localIpv4Addresses()
-            if (ips != hostIps) { hostIps = ips; emitState() }
-        }
+        val ips = NetUtils.localIpv4Addresses()
+        if (ips != localIps) { localIps = ips; emitState() }
+        if (role == "host" && ips != hostIps) { hostIps = ips; emitState() }
         if (available && role == "client" && connection == "reconnecting" && client == null) {
             reconnectTask?.cancel(false)
             openClient()
@@ -836,8 +884,55 @@ class CallManager(context: Context, private val emitter: Emitter) {
         if (available && call == "reconnecting") scheduleIceRestart(NETWORK_RESTART_DELAY_MS)
     }
 
+    // ================= Leave-room policy =================
+
+    /**
+     * App went to background with NO call running: keep the room for a short grace period (quick app
+     * switch, notification shade, permission dialog), then leave it so the other phone isn't left
+     * "connected" to someone who walked away. During a call nothing happens: the foreground service
+     * keeps the call alive (Phase 3).
+     */
+    private fun scheduleBackgroundLeave() {
+        cancelBackgroundLeave()
+        if (role == "none" || call != "idle") return
+        backgroundLeaveTask = schedule(BACKGROUND_LEAVE_MS) {
+            if (!appInForeground && call == "idle" && role != "none") leaveRoom("background")
+        }
+    }
+
+    private fun cancelBackgroundLeave() {
+        backgroundLeaveTask?.cancel(false)
+        backgroundLeaveTask = null
+    }
+
+    /** Tell the peer we are leaving on purpose, so it stops instead of auto-reconnecting. */
+    private fun sendBye(reason: String) {
+        if (call != "idle") sendToPeer(MsgType.HANGUP) { put("reason", "peer_left") }
+        sendToPeer(MsgType.BYE) { put("reason", reason) }
+    }
+
+    /** Leave on purpose (background timeout / app closed). */
+    private fun leaveRoom(reason: String) {
+        if (role == "none") return
+        sendBye(reason)
+        resetInternal()
+        leftReason = reason
+        emitEvent("roomLeft", mapOf("reason" to reason))
+        emitState()
+    }
+
+    /** Client: host closed the room on purpose -> back to discovery, no reconnect attempts. */
+    private fun onHostLeft() {
+        if (role != "client") return
+        resetInternal()
+        leftReason = "host_left"
+        emitEvent("peerDisconnected", mapOf("reason" to "host_left"))
+        emitState()
+    }
+
     private fun updateDiscovery(restart: Boolean = false) {
-        val want = userDiscovery || recoveryDiscovery
+        // User-requested scanning only while visible; reconnect-recovery scanning may run in background.
+        val want = recoveryDiscovery || (userDiscovery && appInForeground)
         if (want && (restart || !nsdDiscovering)) {
             nsd.startDiscovery()
             nsdDiscovering = true
@@ -849,6 +944,8 @@ class CallManager(context: Context, private val emitter: Emitter) {
     }
 
     private fun resetInternal() {
+        leftReason = null
+        cancelBackgroundLeave()
         // [P2] end any call first, while the socket still exists to tell the peer
         if (call != "idle") {
             sendToPeer(MsgType.HANGUP) { put("reason", "peer_left") }
@@ -905,7 +1002,18 @@ class CallManager(context: Context, private val emitter: Emitter) {
         // [P3]
         "audioInterrupted" to audioInterrupted,
         "remoteBackground" to remoteBackground,
+        // [UI]
+        "localIps" to localIps,
+        "leftReason" to leftReason,
+        "peerIp" to peerIp(),
     )
+
+    /** Host: the client's address from its socket. Client: the host it dialed. */
+    private fun peerIp(): String? = when (role) {
+        "host" -> peerConn?.remoteSocketAddress?.address?.hostAddress
+        "client" -> targetIp
+        else -> null
+    }
 
     private fun generateRoomId(): String {
         val rnd = SecureRandom()
@@ -958,5 +1066,6 @@ class CallManager(context: Context, private val emitter: Emitter) {
         private const val ICE_RESTART_DELAY_MS = 2_000L
         private const val ICE_RESTART_RETRY_MS = 5_000L
         private const val NETWORK_RESTART_DELAY_MS = 500L
+        private const val BACKGROUND_LEAVE_MS = 30_000L      // outside a call: leave room after 30 s in background
     }
 }

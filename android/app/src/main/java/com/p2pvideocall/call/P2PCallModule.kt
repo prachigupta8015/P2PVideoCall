@@ -6,7 +6,17 @@ import com.facebook.react.bridge.WritableArray
 import com.facebook.react.bridge.WritableMap
 import com.facebook.react.module.annotations.ReactModule
 import com.p2pvideocall.specs.NativeP2PCallSpec
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import com.facebook.react.bridge.LifecycleEventListener
+import com.facebook.react.bridge.UiThreadUtil
+import android.app.Activity
+import android.content.Intent
+import android.view.WindowManager
+import com.facebook.react.bridge.BaseActivityEventListener
+import com.facebook.react.bridge.Promise
+import com.google.zxing.integration.android.IntentIntegrator
 
 @ReactModule(name = NativeP2PCallSpec.NAME)
 class P2PCallModule(reactContext: ReactApplicationContext) :
@@ -14,7 +24,21 @@ class P2PCallModule(reactContext: ReactApplicationContext) :
 
     private val manager = CallManager(reactContext, this)
 
+    /** [QR] Pending scanQrCode() call; only one scan at a time. */
+    private var scanPromise: Promise? = null
+
+    private val activityListener = object : BaseActivityEventListener() {
+        override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+            if (requestCode != QR_REQUEST_CODE) return
+            val promise = scanPromise ?: return
+            scanPromise = null
+            // contents == null when the user backed out of the scanner
+            promise.resolve(IntentIntegrator.parseActivityResult(resultCode, data)?.contents)
+        }
+    }
+
     init {
+        reactContext.addActivityEventListener(activityListener)
         // background / foreground -> CallManager. Removed again in invalidate().
         reactContext.addLifecycleEventListener(this)
     }
@@ -35,11 +59,54 @@ class P2PCallModule(reactContext: ReactApplicationContext) :
     override fun toggleMicrophone() = manager.toggleMicrophone()
     override fun toggleCamera() = manager.toggleCamera()
     override fun getState(): WritableMap = toWritableMap(manager.getStateBlocking())
+
+    /** [QR] Full-screen camera scanner (ZXing). JS checks the CAMERA permission first. */
+    override fun scanQrCode(promise: Promise) {
+        val activity = reactApplicationContext.currentActivity
+            ?: return promise.reject("NO_ACTIVITY", "The app is not in the foreground.")
+        if (scanPromise != null) return promise.reject("SCAN_IN_PROGRESS", "A scan is already open.")
+        scanPromise = promise
+        UiThreadUtil.runOnUiThread {
+            try {
+                IntentIntegrator(activity)
+                    .setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+                    .setPrompt("Point the camera at the QR code on the host's screen")
+                    .setBeepEnabled(false)
+                    .setOrientationLocked(false)
+                    .setRequestCode(QR_REQUEST_CODE)
+                    .initiateScan()
+            } catch (e: Exception) {
+                scanPromise = null
+                promise.reject("SCAN_FAILED", e.message ?: "Could not open the scanner", e)
+            }
+        }
+    }
+
+    /** [UI] "Copy details" on the Host lobby (RN core has no clipboard API any more). */
+    override fun copyToClipboard(text: String) {
+        UiThreadUtil.runOnUiThread {
+            val cm = reactApplicationContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("NearCall room", text))
+        }
+    }
     
+    /** Screen-off pauses the Activity, which would start the 30 s leave timer while someone waits in a room. */
+    override fun setKeepScreenOn(on: Boolean) {
+        UiThreadUtil.runOnUiThread {
+            val window = reactApplicationContext.currentActivity?.window ?: return@runOnUiThread
+            if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     // Activity lifecycle
     override fun onHostResume() = manager.onAppForeground()
     override fun onHostPause() = manager.onAppBackground()
-    override fun onHostDestroy() {}
+    /** Only a real close (Back / swipe from Recents) leaves the room, not an Activity re-creation. */
+    override fun onHostDestroy() {
+        val activity = reactApplicationContext.currentActivity
+        if (activity == null || activity.isFinishing) manager.onAppClosed()
+    }
 
     /** Every native event goes out on ONE channel; JS keeps a single subscription. */
     override fun emit(type: String, payload: Map<String, Any?>) {
@@ -52,12 +119,16 @@ class P2PCallModule(reactContext: ReactApplicationContext) :
     /** JS reload / app teardown: release sockets, NSD, timers. */
     override fun invalidate() {
         reactApplicationContext.removeLifecycleEventListener(this)
+        reactApplicationContext.removeActivityEventListener(activityListener)
+        scanPromise?.resolve(null)
+        scanPromise = null
         manager.release()
         super.invalidate()
     }
 
     companion object {
         const val EVENT_NAME = "P2PCallEvent"
+        private const val QR_REQUEST_CODE = 0x4E43 // "NC"
     }
 }
 

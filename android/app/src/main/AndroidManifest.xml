@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Local networking: signaling socket + WebRTC media -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -42,6 +43,12 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
       </activity>
+
+      <!-- ZXing scanner screen: library default is landscape; follow the phone's orientation instead -->
+      <activity
+        android:name="com.journeyapps.barcodescanner.CaptureActivity"
+        android:screenOrientation="fullSensor"
+        tools:replace="screenOrientation" />
 
       <service
         android:name=".call.CallService"

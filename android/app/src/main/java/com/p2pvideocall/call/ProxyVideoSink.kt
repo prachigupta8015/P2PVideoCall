@@ -1,6 +1,5 @@
 package com.p2pvideocall.call
 
-import org.webrtc.SurfaceViewRenderer
 import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
 import java.util.concurrent.CopyOnWriteArraySet
@@ -20,7 +19,7 @@ class ProxyVideoSink : VideoSink {
     }
 
     fun clearImage() {
-        for (t in targets) (t as? SurfaceViewRenderer)?.clearImage()
+        for (t in targets) (t as? TextureViewRenderer)?.clearImage()
     }
 }
 

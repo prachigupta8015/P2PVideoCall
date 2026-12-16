@@ -20,6 +20,7 @@ object MsgType {
     const val MEDIA_STATE = "media_state"
     const val ICE_RESTART_REQUEST = "ice_restart_request"
     const val HANGUP = "hangup"
+    const val BYE = "bye"   // sender is leaving the room on purpose: do NOT auto-reconnect
 }
 
 object Signal {
