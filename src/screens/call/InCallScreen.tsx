@@ -62,29 +62,58 @@ export function InCallScreen() {
       )}
 
       {/* Top bar: status + timer */}
-      <View style={[styles.topBar, { top: insets.top + 16 }]}>
+      <View
+        style={[
+          styles.topBar,
+          {
+            top: insets.top + 16,
+            left: insets.left + 20,
+            right: insets.right + 20,
+          },
+        ]}
+      >
         <Pill label={status.label} color={status.color} />
         <Text style={styles.timer}>{duration ?? "00:00"}</Text>
       </View>
 
       {/* Notices */}
-      <View style={[styles.notices, { top: insets.top + 64 }]}>
+      <View
+        style={[
+          styles.notices,
+          {
+            top: insets.top + 64,
+            left: insets.left + 20,
+            right: insets.right + 140,
+          },
+        ]}
+      >
         {!s.remoteMic && <Notice text={`${peer} is muted`} />}
-        {s.audioInterrupted && <Notice text="Your audio is paused by another call or app" />}
+        {s.audioInterrupted && (
+          <Notice text="Your audio is paused by another call or app" />
+        )}
       </View>
 
-      {/* Local preview (picture-in-picture). A media-overlay surface would draw above the
-          reconnecting dim layer, so it is swapped for the placeholder while reconnecting. */}
-      {s.camEnabled && !reconnecting ? (
+      {/* Local preview (picture-in-picture). TextureView-based, so overlays draw above it. */}
+      {s.camEnabled ? (
         <VideoView
           streamType="local"
           mirror={s.frontCamera}
-          zOrderMediaOverlay
-          style={[styles.pip, { top: insets.top + 64 }]}
+          style={[
+            styles.pip,
+            { top: insets.top + 64, right: insets.right + 20 },
+          ]}
         />
       ) : (
-        <View style={[styles.pip, styles.pipOff, { top: insets.top + 64 }]}>
-          <Text style={styles.pipText}>{s.camEnabled ? "You" : "Camera off"}</Text>
+        <View
+          style={[
+            styles.pip,
+            styles.pipOff,
+            { top: insets.top + 64, right: insets.right + 20 },
+          ]}
+        >
+          <Text style={styles.pipText}>
+            {s.camEnabled ? "You" : "Camera off"}
+          </Text>
         </View>
       )}
 
@@ -174,7 +203,12 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  lostTitle: { color: colors.text, fontSize: 20, fontWeight: "800", marginTop: 20 },
+  lostTitle: {
+    color: colors.text,
+    fontSize: 20,
+    fontWeight: "800",
+    marginTop: 20,
+  },
   lostBody: { color: colors.muted, fontSize: 15, marginTop: 8 },
   lostEnd: { marginTop: 20, paddingHorizontal: 28 },
 });

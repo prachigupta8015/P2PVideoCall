@@ -18,6 +18,10 @@ export interface Spec extends TurboModule {
   toggleCamera(): void;
   getState(): Object;
   copyToClipboard(text: string): void;
+  /** Keep the display awake (window flag). On while in a room, so a screen timeout doesn't count as "left the app". */
+  setKeepScreenOn(on: boolean): void;
+  /** Opens the camera QR scanner. Resolves with the scanned text, or null if cancelled. */
+  scanQrCode(): Promise<string | null>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>("P2PCall");

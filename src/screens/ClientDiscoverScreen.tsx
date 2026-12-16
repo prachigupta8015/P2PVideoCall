@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,7 +16,11 @@ import { P2PCall, type DiscoveredHost } from "../native/P2PCall";
 import { useCallStore } from "../store/callStore";
 import { colors, radius, space } from "../theme";
 import { formatRoomId, normalizeRoomId, parseJoinCode } from "../utils/format";
-import { ensureCallPermissions } from "../utils/permissions";
+import {
+  ensureCallPermissions,
+  ensureCameraPermission,
+} from "../utils/permissions";
+import { ROOM_LEFT_MESSAGES } from "../utils/constants";
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
 
@@ -50,23 +55,61 @@ export function ClientDiscoverScreen() {
     }
   };
 
+  /** Scan the QR on the host's lobby ("ip:port:room") and join straight away. */
+  const scanToJoin = async () => {
+    if (!(await ensureCameraPermission())) {
+      return;
+    }
+    let text: string | null;
+    try {
+      text = await P2PCall.scanQrCode();
+    } catch (e) {
+      return Alert.alert("Scanner unavailable", (e as Error).message);
+    }
+    if (text === null) {
+      return; // user closed the scanner
+    }
+    const code = parseJoinCode(text);
+    if (!code) {
+      return Alert.alert(
+        "Not a NearCall code",
+        "Scan the QR code shown in the host's lobby.",
+      );
+    }
+    // Keep the fields in sync so a retry is one tap away.
+    setIp(code.ip);
+    setPort(code.port);
+    setRoom(formatRoomId(code.room));
+    joinHost({ ip: code.ip, port: Number(code.port), roomId: code.room });
+  };
+
   const manualJoin = () => {
     const p = Number(port);
     const roomId = normalizeRoomId(room);
     if (!IPV4.test(ip.trim())) {
-      return Alert.alert("Invalid IP", "Enter an IPv4 address like 192.168.1.5");
+      return Alert.alert(
+        "Invalid IP",
+        "Enter an IPv4 address like 192.168.1.5",
+      );
     }
     if (!Number.isInteger(p) || p < 1 || p > 65535) {
       return Alert.alert("Invalid port", "Port must be between 1 and 65535.");
     }
     if (roomId.length !== 6) {
-      return Alert.alert("Invalid room ID", "The room ID shown on the host has 6 characters.");
+      return Alert.alert(
+        "Invalid room ID",
+        "The room ID shown on the host has 6 characters.",
+      );
     }
     joinHost({ ip: ip.trim(), port: p, roomId });
   };
 
   const top = { paddingTop: insets.top + 40 };
-  const bottom = { paddingBottom: insets.bottom + 24 };
+  const bottom = {
+    paddingBottom: insets.bottom + 24,
+    paddingLeft: insets.left,
+    paddingRight: insets.right,
+  };
 
   // ---------- Joined / joining ----------
   if (s.role === "client") {
@@ -111,99 +154,134 @@ export function ClientDiscoverScreen() {
             />
           )}
           {(s.connection === "failed" || s.connection === "reconnecting") && (
-            <Button title="Retry now" variant="outline" onPress={P2PCall.reconnect} />
+            <Button
+              title="Retry now"
+              variant="outline"
+              onPress={P2PCall.reconnect}
+            />
           )}
-          <Button title="Disconnect" variant="danger" onPress={P2PCall.disconnect} />
+          <Button
+            title="Disconnect"
+            variant="danger"
+            onPress={P2PCall.disconnect}
+          />
         </View>
       </View>
     );
   }
 
   // ---------- Discovery ----------
+  // Edge-to-edge: the window is not resized for the keyboard, so lift the content ourselves.
+  // KeyboardAvoidingView owns paddingBottom, so the safe-area padding lives on the inner View.
   return (
-    <View style={[styles.screen, bottom]}>
-      <ScrollView
-        contentContainerStyle={[styles.content, top]}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.title}>Join a room</Text>
-        <View style={styles.scanRow}>
-          <Text style={styles.subtitle}>
-            {s.discovering ? "Scanning for nearby hosts…" : "Discovery stopped"}
-          </Text>
-          {s.discovering && <ActivityIndicator size="small" color={colors.muted} />}
-        </View>
-
-        {s.hosts.length === 0 ? (
-          <View style={[styles.hostCard, styles.emptyCard]}>
-            <Text style={styles.muted}>
-              No hosts found yet. Make sure the other phone tapped "Host a room" and
-              is on the same Wi-Fi.
+    <KeyboardAvoidingView style={styles.screen} behavior="padding">
+      <View style={[styles.screen, bottom]}>
+        <ScrollView
+          contentContainerStyle={[styles.content, top]}
+          keyboardShouldPersistTaps="handled"
+        >
+          <Text style={styles.title}>Join a room</Text>
+          <View style={styles.scanRow}>
+            <Text style={styles.subtitle}>
+              {s.discovering
+                ? "Scanning for nearby hosts…"
+                : "Discovery stopped"}
             </Text>
+            {s.discovering && (
+              <ActivityIndicator size="small" color={colors.muted} />
+            )}
           </View>
-        ) : (
-          s.hosts.map((h) => (
-            <View key={h.serviceName} style={styles.hostCard}>
-              <View style={styles.hostText}>
-                <Text style={styles.hostName} numberOfLines={1}>
-                  {h.name} (Host)
-                </Text>
-                <Text style={styles.muted}>
-                  {h.ip}:{h.port}
-                </Text>
-              </View>
-              <Button title="Connect" size="small" onPress={() => joinHost(h)} />
+
+          {s.leftReason ? (
+            <View style={styles.leftBanner}>
+              <Text style={styles.leftText}>
+                {ROOM_LEFT_MESSAGES[s.leftReason] ?? "You left the room."}
+              </Text>
             </View>
-          ))
-        )}
+          ) : null}
 
-        <Text style={styles.section}>Or enter manually</Text>
-        <Text style={styles.label}>IP address</Text>
-        <TextInput
-          style={styles.input}
-          placeholder="192.168.1.24"
-          placeholderTextColor={colors.muted}
-          value={ip}
-          onChangeText={onIpChange}
-          keyboardType="numeric"
-          autoCorrect={false}
+          {s.hosts.length === 0 ? (
+            <View style={[styles.hostCard, styles.emptyCard]}>
+              <Text style={styles.muted}>
+                No hosts found yet. Make sure the other phone tapped "Host a
+                room" and is on the same Wi-Fi.
+              </Text>
+            </View>
+          ) : (
+            s.hosts.map((h) => (
+              <View key={h.serviceName} style={styles.hostCard}>
+                <View style={styles.hostText}>
+                  <Text style={styles.hostName} numberOfLines={1}>
+                    {h.name} (Host)
+                  </Text>
+                  <Text style={styles.muted}>
+                    {h.ip}:{h.port}
+                  </Text>
+                </View>
+                <Button
+                  title="Connect"
+                  size="small"
+                  onPress={() => joinHost(h)}
+                />
+              </View>
+            ))
+          )}
+
+          <Text style={styles.section}>Scan to join</Text>
+          <Button
+            title="Scan host's QR code"
+            variant="outline"
+            onPress={scanToJoin}
+          />
+
+          <Text style={styles.section}>Or enter manually</Text>
+          <Text style={styles.label}>IP address</Text>
+          <TextInput
+            style={styles.input}
+            placeholder="192.168.1.24"
+            placeholderTextColor={colors.muted}
+            value={ip}
+            onChangeText={onIpChange}
+            keyboardType="numeric"
+            autoCorrect={false}
+          />
+          <View style={styles.fieldRow}>
+            <View style={styles.portField}>
+              <Text style={styles.label}>Port</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="8089"
+                placeholderTextColor={colors.muted}
+                value={port}
+                onChangeText={setPort}
+                keyboardType="number-pad"
+                maxLength={5}
+              />
+            </View>
+            <View style={styles.roomField}>
+              <Text style={styles.label}>Room ID</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="K74-Q2X"
+                placeholderTextColor={colors.muted}
+                value={room}
+                onChangeText={setRoom}
+                autoCapitalize="characters"
+                maxLength={7}
+                autoCorrect={false}
+              />
+            </View>
+          </View>
+        </ScrollView>
+
+        <Button
+          title="Connect to host"
+          variant="success"
+          onPress={manualJoin}
+          style={styles.bottomButton}
         />
-        <View style={styles.fieldRow}>
-          <View style={styles.portField}>
-            <Text style={styles.label}>Port</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="8089"
-              placeholderTextColor={colors.muted}
-              value={port}
-              onChangeText={setPort}
-              keyboardType="number-pad"
-              maxLength={5}
-            />
-          </View>
-          <View style={styles.roomField}>
-            <Text style={styles.label}>Room ID</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="K74-Q2X"
-              placeholderTextColor={colors.muted}
-              value={room}
-              onChangeText={setRoom}
-              autoCapitalize="characters"
-              maxLength={7}
-              autoCorrect={false}
-            />
-          </View>
-        </View>
-      </ScrollView>
-
-      <Button
-        title="Connect to host"
-        variant="success"
-        onPress={manualJoin}
-        style={styles.bottomButton}
-      />
-    </View>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -238,6 +316,15 @@ const styles = StyleSheet.create({
     alignItems: "center",
   },
   emptyCard: { paddingVertical: 20 },
+  leftBanner: {
+    backgroundColor: colors.card,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.warning,
+    borderRadius: 10,
+    padding: 12,
+    marginBottom: 12,
+  },
+  leftText: { color: colors.text, fontSize: 14, lineHeight: 19 },
   hostText: { flex: 1, marginRight: 12 },
   hostName: { color: colors.text, fontSize: 17, fontWeight: "700" },
   muted: { color: colors.muted, fontSize: 14, marginTop: 2, lineHeight: 19 },

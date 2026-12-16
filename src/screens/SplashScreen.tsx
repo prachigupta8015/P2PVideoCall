@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { Animated, Easing, StyleSheet, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Logo } from "../components/Logo";
 import { colors } from "../theme";
 
@@ -7,6 +8,7 @@ const DURATION_MS = 1400;
 
 export function SplashScreen({ onDone }: { onDone: () => void }) {
   const progress = useRef(new Animated.Value(0)).current;
+  const insets = useSafeAreaInsets();
 
   useEffect(() => {
     const anim = Animated.timing(progress, {
@@ -28,7 +30,7 @@ export function SplashScreen({ onDone }: { onDone: () => void }) {
           Video calls over local Wi-Fi.{"\n"}No internet needed.
         </Text>
       </View>
-      <View style={styles.track}>
+      <View style={[styles.track, { bottom: insets.bottom + 72 }]}>
         <Animated.View
           style={[
             styles.bar,
@@ -68,7 +70,6 @@ const styles = StyleSheet.create({
   },
   track: {
     position: "absolute",
-    bottom: 72,
     width: 120,
     height: 4,
     borderRadius: 2,

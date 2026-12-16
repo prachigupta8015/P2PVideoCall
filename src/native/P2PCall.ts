@@ -52,6 +52,8 @@ export interface CallSnapshot {
   remoteBackground: boolean;
   localIps: string[];
   peerIp: string | null;
+  /** Why this device last left a room by itself: "background" | "app_closed" | "host_left". */
+  leftReason: string | null;
 }
 
 export type P2PEvent =
@@ -60,7 +62,8 @@ export type P2PEvent =
   | { type: "peerConnected"; name: string }
   | { type: "peerDisconnected"; reason: string }
   | { type: "incomingCall"; name: string }
-  | { type: "callEnded"; reason: string };
+  | { type: "callEnded"; reason: string }
+  | { type: "roomLeft"; reason: string };
 
 export const initialSnapshot: CallSnapshot = {
   role: "none",
@@ -88,6 +91,7 @@ export const initialSnapshot: CallSnapshot = {
   remoteBackground: false,
   localIps: [],
   peerIp: null,
+  leftReason: null,
 };
 
 const EVENT_NAME = "P2PCallEvent";
@@ -111,6 +115,8 @@ export const P2PCall = {
   toggleMicrophone: () => NativeP2PCall.toggleMicrophone(),
   toggleCamera: () => NativeP2PCall.toggleCamera(),
   copyToClipboard: (text: string) => NativeP2PCall.copyToClipboard(text),
+  setKeepScreenOn: (on: boolean) => NativeP2PCall.setKeepScreenOn(on),
+  scanQrCode: (): Promise<string | null> => NativeP2PCall.scanQrCode(),
   // state + events
   getState: (): CallSnapshot => ({
     ...initialSnapshot,

@@ -1,3 +1,4 @@
+import { Check, X } from "lucide-react-native";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -27,7 +28,12 @@ export function IncomingCallScreen() {
     <View
       style={[
         styles.container,
-        { paddingTop: insets.top + 100, paddingBottom: insets.bottom + 48 },
+        {
+          paddingTop: insets.top + 100,
+          paddingBottom: insets.bottom + 48,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
       ]}
     >
       <Text style={styles.caption}>Incoming video call</Text>
@@ -39,12 +45,18 @@ export function IncomingCallScreen() {
 
       <View style={styles.actions}>
         <RoundButton
-          glyph="✕"
+          icon={X}
           caption="Reject"
           color={colors.danger}
           onPress={P2PCall.rejectCall}
         />
-        <RoundButton glyph="✓" caption="Accept" color={colors.success} onPress={accept} />
+        <RoundButton
+          icon={Check}
+          caption="Accept"
+          color={colors.success}
+          textColor={colors.text}
+          onPress={accept}
+        />
       </View>
     </View>
   );

@@ -2,45 +2,42 @@ package com.p2pvideocall.call
 
 import android.content.Context
 import android.widget.FrameLayout
-import org.webrtc.RendererCommon
-import org.webrtc.SurfaceViewRenderer
 
-/** Native view that renders the local or remote stream. Attaches to a ProxyVideoSink while on screen. */
+/**
+ * Native view that renders the local or remote stream. Attaches to a ProxyVideoSink while on screen.
+ * Uses a TextureView renderer (not SurfaceView) so no window "holes" are left after a call.
+ */
 class RTCVideoView(context: Context) : FrameLayout(context) {
 
-    private val renderer = SurfaceViewRenderer(context)
+    private val renderer = TextureViewRenderer(context)
     private var streamType = "remote"
-    private var initialized = false
     private var attachedTo: ProxyVideoSink? = null
 
     init {
-        renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
-        renderer.setEnableHardwareScaler(true)
         addView(renderer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
     fun setStreamType(type: String) {
         if (type == streamType) return
         streamType = type
-        if (initialized) attach()
+        if (isAttachedToWindow) attach()
     }
 
     fun setMirror(mirror: Boolean) = renderer.setMirror(mirror)
 
-    /** Must be set before the surface is created; RN sets props before mounting, so this is fine. */
-    fun setZOrderMediaOverlay(onTop: Boolean) = renderer.setZOrderMediaOverlay(onTop)
+    /** Kept for API compatibility: a TextureView is ordinary view content, so z-order just follows the layout. */
+    @Suppress("UNUSED_PARAMETER")
+    fun setZOrderMediaOverlay(onTop: Boolean) {}
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (!initialized) {
-            renderer.init(EglProvider.context, null)
-            initialized = true
-        }
+        renderer.init(EglProvider.context)
         attach()
     }
 
     override fun onDetachedFromWindow() {
         detach()
+        renderer.clearImage()
         super.onDetachedFromWindow()
     }
 
@@ -58,9 +55,6 @@ class RTCVideoView(context: Context) : FrameLayout(context) {
 
     fun release() {
         detach()
-        if (initialized) {
-            renderer.release()
-            initialized = false
-        }
+        renderer.release()
     }
 }

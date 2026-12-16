@@ -1,3 +1,4 @@
+import { X } from "lucide-react-native";
 import React from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -13,7 +14,10 @@ export function OutgoingCallScreen() {
   const s = useCallStore((st) => st.snapshot);
   const insets = useSafeAreaInsets();
 
-  const details = [s.targetIp, s.targetRoom ? `Room ${formatRoomId(s.targetRoom)}` : null]
+  const details = [
+    s.targetIp,
+    s.targetRoom ? `Room ${formatRoomId(s.targetRoom)}` : null,
+  ]
     .filter(Boolean)
     .join(" · ");
 
@@ -21,7 +25,12 @@ export function OutgoingCallScreen() {
     <View
       style={[
         styles.container,
-        { paddingTop: insets.top + 100, paddingBottom: insets.bottom + 48 },
+        {
+          paddingTop: insets.top + 100,
+          paddingBottom: insets.bottom + 48,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
       ]}
     >
       <Text style={styles.caption}>Calling…</Text>
@@ -32,7 +41,13 @@ export function OutgoingCallScreen() {
       {details ? <Text style={styles.details}>{details}</Text> : null}
 
       <View style={styles.actions}>
-        <RoundButton glyph="✕" caption="Cancel" color={colors.danger} onPress={P2PCall.endCall} />
+        <RoundButton
+          icon={X}
+          caption="Cancel"
+          color={colors.danger}
+          textColor={colors.text}
+          onPress={P2PCall.endCall}
+        />
       </View>
     </View>
   );

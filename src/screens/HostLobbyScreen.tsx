@@ -10,6 +10,7 @@ import { P2PCall } from "../native/P2PCall";
 import { useCallStore } from "../store/callStore";
 import { colors, radius, space } from "../theme";
 import { formatRoomId } from "../utils/format";
+import { ROOM_LEFT_MESSAGES } from "../utils/constants";
 
 type Props = NativeStackScreenProps<RootStackParamList, "HostLobby">;
 
@@ -38,8 +39,44 @@ export function HostLobbyScreen({ navigation }: Props) {
     ToastAndroid.show("Room details copied", ToastAndroid.SHORT);
   };
 
+  // The app left the room by itself (it sat in the background): offer a fresh room, not a dead lobby.
+  if (s.role === "none" && s.leftReason) {
+    return (
+      <View
+        style={[
+          styles.screen,
+          {
+            paddingTop: insets.top + 40,
+            paddingBottom: insets.bottom + 24,
+            paddingLeft: insets.left,
+            paddingRight: insets.right,
+          },
+        ]}
+      >
+        <View style={styles.content}>
+          <Text style={styles.title}>Host lobby</Text>
+          <View style={[styles.card, styles.closedCard]}>
+            <Text style={styles.closedTitle}>Room closed</Text>
+            <Text style={styles.closedBody}>
+              {ROOM_LEFT_MESSAGES[s.leftReason] ?? "The room was closed."}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.closedActions}>
+          <Button title="Start a new room" onPress={P2PCall.startLocalServer} />
+          <Button title="Back" variant="outline" onPress={() => navigation.goBack()} />
+        </View>
+      </View>
+    );
+  }
+
   return (
-    <View style={[styles.screen, { paddingBottom: insets.bottom + 24 }]}>
+    <View
+      style={[
+        styles.screen,
+        { paddingBottom: insets.bottom + 24, paddingLeft: insets.left, paddingRight: insets.right },
+      ]}
+    >
       <ScrollView
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 40 }]}
       >
@@ -114,6 +151,10 @@ const styles = StyleSheet.create({
   content: { paddingHorizontal: space.screen, paddingBottom: 24 },
   title: { color: colors.text, fontSize: 26, fontWeight: "800" },
   badge: { marginTop: 14, marginBottom: 16 },
+  closedCard: { marginTop: 20 },
+  closedTitle: { color: colors.text, fontSize: 18, fontWeight: "700" },
+  closedBody: { color: colors.muted, fontSize: 14, lineHeight: 20, marginTop: 6 },
+  closedActions: { marginTop: "auto", paddingHorizontal: space.screen, gap: 12 },
   card: {
     backgroundColor: colors.card,
     borderRadius: radius.card,

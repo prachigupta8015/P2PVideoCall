@@ -23,3 +23,10 @@ export const CONNECT_STATUS: Record<string, string> = {
   active: "Connected",
   reconnecting: "Reconnecting…",
 };
+/** Why this phone left a room by itself (snapshot.leftReason). */
+export const ROOM_LEFT_MESSAGES: Record<string, string> = {
+  background:
+    "NearCall was in the background for a while, so it closed the room. Any connected phone was told it left.",
+  app_closed: "NearCall was closed, so it left the room.",
+  host_left: "The host closed the room.",
+};

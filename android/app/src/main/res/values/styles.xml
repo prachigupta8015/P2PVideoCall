@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Base application theme. Dark window background = no white flash before JS draws. -->
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
@@ -6,6 +6,10 @@
         <item name="android:windowBackground">@color/nc_bg</item>
         <item name="android:statusBarColor">@color/nc_bg</item>
         <item name="android:navigationBarColor">@color/nc_bg</item>
+        <!-- Edge-to-edge: app draws behind the bars, so force LIGHT bar icons on our dark background,
+             even when the phone is in light mode (otherwise the gesture pill / nav buttons vanish). -->
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
     </style>
 
 </resources>

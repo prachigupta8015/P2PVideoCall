@@ -17,7 +17,12 @@ export function HomeScreen({ navigation }: Props) {
     <View
       style={[
         styles.container,
-        { paddingTop: insets.top + 40, paddingBottom: insets.bottom + 24 },
+        {
+          paddingTop: insets.top + 40,
+          paddingBottom: insets.bottom + 24,
+          paddingLeft: insets.left + space.screen,
+          paddingRight: insets.right + space.screen,
+        },
       ]}
     >
       <Text style={styles.title}>NearCall</Text>

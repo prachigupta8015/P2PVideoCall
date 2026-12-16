@@ -35,3 +35,29 @@ export async function ensureCallPermissions(): Promise<boolean> {
   }
   return false;
 }
+
+/** Camera only, for the QR scanner on the Join screen. */
+export async function ensureCameraPermission(): Promise<boolean> {
+  const result = await PermissionsAndroid.request(
+    PermissionsAndroid.PERMISSIONS.CAMERA,
+  );
+  if (result === PermissionsAndroid.RESULTS.GRANTED) {
+    return true;
+  }
+  if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+    Alert.alert(
+      "Camera blocked",
+      "Camera access is blocked for NearCall. Enable it in Settings to scan the host's QR code, or enter the details manually.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Open Settings", onPress: () => Linking.openSettings() },
+      ],
+    );
+  } else {
+    Alert.alert(
+      "Camera needed",
+      "Camera access is needed to scan the QR code. You can also enter the details manually.",
+    );
+  }
+  return false;
+}
