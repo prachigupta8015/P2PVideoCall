@@ -22,6 +22,9 @@ One phone (the **Host**) runs a tiny WebSocket signaling server, and the other p
 - **Resilience:** signaling auto-reconnects with backoff, a broken media path triggers an ICE restart with a 20 s grace period, and the call survives app backgrounding and audio interruptions.
 - **Clean lifecycle:** one native event subscription, and every camera, mic, socket, NSD and timer resource is released in one place.
 
+### Beyond the brief
+- **QR join:** the Host lobby shows a QR code (`ip:port:room`); the Client can scan it instead of typing. Uses ZXing (offline).
+
 ---
 
 ## Quick start
@@ -207,7 +210,7 @@ sequenceDiagram
 | **Host loses the Client socket** | A ringing call is ended. A connected call **continues**, because media is peer-to-peer, and the Client's reconnect replaces the socket (same `clientId`). |
 | **Media path breaks (ICE disconnected/failed)** | UI shows *Reconnecting…*. After 2 s (immediately on `failed` or when a network appears) the Client does an **ICE restart** (`restartIce()` + new offer); the Host asks for one via `ice_restart_request`. It retries every 5 s. If media isn't back within **20 s**, the call ends with "The call dropped and could not reconnect." |
 | **Call never connects** | Ringing times out after 30 s. Accepted but no media after 20 s ends the call with a "same network?" hint. |
-| **App goes to background** | A **foreground service** (`camera|microphone`) with an ongoing-call notification keeps the call alive. **Video pauses** (the camera is released, for privacy and battery) while **audio continues**. The peer sees "switched to another app. Video paused". Returning restores the camera. |
+| **App goes to background** | A **foreground service** (`camera microphone`) with an ongoing-call notification keeps the call alive. **Video pauses** (the camera is released, for privacy and battery) while **audio continues**. The peer sees "switched to another app. Video paused". Returning restores the camera. |
 | **App swiped from Recents** | `CallService.onTaskRemoved` hangs up cleanly, and the peer is notified. |
 | **Audio interruption** (GSM call, other VoIP app) | Audio focus is requested with `USAGE_VOICE_COMMUNICATION`. On loss the mic is muted, the peer sees "muted" and a local banner appears. On regain the call audio mode and route are restored and the mic is unmuted. Headset plug/unplug re-routes live. |
 | **Permission denied** | Camera and mic are requested right before calling or accepting. "Denied" shows an explanation; "Don't ask again" offers **Open Settings**. Native code re-checks permissions and refuses to start media without them. Notification permission (Android 13+) is optional. |
@@ -287,6 +290,8 @@ android/app/src/main/java/com/p2pvideocall/call/
 | @react-navigation/native + native-stack | 7.x | Navigation |
 | react-native-screens / safe-area-context | 4.x / 5.x | Navigation deps, insets |
 | zustand | 5.x | Tiny state store for native snapshots |
+| qrcode-generator | 2.x | Draws the Host lobby QR code |
+| `com.journeyapps:zxing-android-embedded` | 4.3.0 | QR scanner on the Join screen (offline) |
 | `io.getstream:stream-webrtc-android` | 1.3.10 | Prebuilt Google WebRTC for Android (no STUN/TURN used) |
 | `org.java-websocket:Java-WebSocket` | 1.6.0 | WebSocket server (Host) and client (Client) |
 | Android NSD (`NsdManager`) | platform | mDNS discovery, no extra library |
